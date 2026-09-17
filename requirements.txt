@@ -1,0 +1,6 @@
+customtkinter
+edge-tts
+pygame
+PyMuPDF
+python-docx
+python-pptx

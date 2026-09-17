@@ -1,0 +1,42 @@
+# Prerequisites
+*.py[cod]
+*$py.class
+
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# PyCharm / IDE
+.idea/
+.vscode/
+*.swp
+
+# Virtual Environments
+.env
+.venv
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+
+# VocalFlow AI Specific
+temp_audio/
+*.mp3
+vocalflow_output.mp3
+
+# Windows OS
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# macOS (just in case)
+.DS_Store
+
+# Distribution / Packaging
+dist/
+build/
+*.egg-info/
