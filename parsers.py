@@ -130,10 +130,23 @@ class DocumentParser:
     @staticmethod
     def _parse_docx(file_path: str) -> str:
         doc = docx.Document(file_path)
-        parts = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
+        parts = []
+        for p in doc.paragraphs:
+            txt = p.text.strip()
+            if not txt:
+                continue
+            style_name = (p.style.name or "").lower() if p.style else ""
+            is_list = "list" in style_name or (
+                p._p.pPr is not None and p._p.pPr.numPr is not None
+            )
+            if is_list:
+                parts.append(f"• {txt}")
+            else:
+                parts.append(txt)
 
         for table in doc.tables:
             seen_cells = set()
+            table_rows = []
             for row in table.rows:
                 row_texts = []
                 for cell in row.cells:
@@ -147,7 +160,9 @@ class DocumentParser:
                     if cell_text:
                         row_texts.append(cell_text)
                 if row_texts:
-                    parts.append(" | ".join(row_texts))
+                    table_rows.append(" | ".join(row_texts))
+            if table_rows:
+                parts.append("\n".join(table_rows))
 
         return "\n\n".join(parts)
 
@@ -156,30 +171,43 @@ class DocumentParser:
         prs = Presentation(file_path)
         text_runs = []
         for idx, slide in enumerate(prs.slides, start=1):
-            slide_parts = []
+            slide_blocks = []
             shapes = sorted(
                 slide.shapes,
                 key=lambda s: (getattr(s, "top", 0) or 0, getattr(s, "left", 0) or 0),
             )
             for shape in shapes:
                 if shape.has_text_frame:
+                    frame_lines = []
                     for paragraph in shape.text_frame.paragraphs:
-                        if paragraph.text.strip():
-                            slide_parts.append(paragraph.text.strip())
+                        ptxt = paragraph.text.strip()
+                        if not ptxt:
+                            continue
+                        level = getattr(paragraph, "level", 0) or 0
+                        if level > 0:
+                            indent = "    " * level
+                            frame_lines.append(f"{indent}• {ptxt}")
+                        else:
+                            frame_lines.append(ptxt)
+                    if frame_lines:
+                        slide_blocks.append("\n".join(frame_lines))
                 if shape.has_table:
+                    table_lines = []
                     for row in shape.table.rows:
                         row_texts = [
                             cell.text.strip() for cell in row.cells if cell.text.strip()
                         ]
                         if row_texts:
-                            slide_parts.append(" | ".join(row_texts))
+                            table_lines.append(" | ".join(row_texts))
+                    if table_lines:
+                        slide_blocks.append("\n".join(table_lines))
 
             if slide.has_notes_slide and slide.notes_slide.notes_text_frame:
                 notes = slide.notes_slide.notes_text_frame.text.strip()
                 if notes:
-                    slide_parts.append(f"Notes: {notes}")
+                    slide_blocks.append(f"Notes:\n{notes}")
 
-            if slide_parts:
-                text_runs.append(f"Slide {idx}:\n" + "\n".join(slide_parts))
+            if slide_blocks:
+                text_runs.append(f"━━ Slide {idx} ━━\n\n" + "\n\n".join(slide_blocks))
 
-        return "\n\n".join(text_runs)
+        return "\n\n\n".join(text_runs)

@@ -67,7 +67,8 @@ class TTSEngine:
         if not text:
             return ""
         cleaned = text.replace("\r\n", "\n").replace("\r", "\n")
-        # Strip markdown headings & bold/italic markers
+        # Strip markdown headings, decorative slide bars, & bold/italic markers
+        cleaned = re.sub(r"━━\s*(Slide\s+\d+)\s*━━", r"\1.", cleaned)
         cleaned = re.sub(r"(?m)^\s{0,3}#{1,6}\s+", "", cleaned)
         cleaned = re.sub(r"\*{1,3}([^*]+)\*{1,3}", r"\1", cleaned)
         cleaned = re.sub(r"_{1,2}([^_]+)_{1,2}", r"\1", cleaned)

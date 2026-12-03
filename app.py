@@ -214,10 +214,11 @@ class VocalFlowApp(ctk.CTk):
             wrap="word",
             fg_color="#0B0B0E",
             text_color="#E0E0E5",
-            font=ctk.CTkFont(family="Consolas", size=13),
+            font=ctk.CTkFont(family="Segoe UI", size=14),
             undo=True,
         )
         self.txt_stt_preview.pack(fill="both", expand=True, padx=10, pady=10)
+        self.txt_stt_preview._textbox.configure(spacing1=3, spacing2=2, spacing3=5, padx=12, pady=10)
 
     # --- PAGE 2: TTS BUILDER ---
     def _build_tts_page(self):
@@ -329,10 +330,11 @@ class VocalFlowApp(ctk.CTk):
             wrap="word",
             fg_color="#0B0B0E",
             text_color="#E0E0E5",
-            font=ctk.CTkFont(family="Consolas", size=13),
+            font=ctk.CTkFont(family="Segoe UI", size=14),
             undo=True,
         )
         self.txt_tts_input.pack(fill="both", expand=True, padx=10, pady=8)
+        self.txt_tts_input._textbox.configure(spacing1=3, spacing2=2, spacing3=5, padx=14, pady=12)
         self.txt_tts_input.bind("<KeyRelease>", lambda _e: self._update_text_stats())
 
         # Controls
@@ -625,7 +627,11 @@ class VocalFlowApp(ctk.CTk):
         self.progress_bar.configure(mode="determinate")
         self.progress_bar.set(0.0)
         self.btn_generate.configure(state="normal")
-        self.lbl_status.configure(text=f"● Error: {err_msg}", text_color="#FF5252")
+        if "403" in err_msg and "speech.platform.bing.com" in err_msg:
+            short_err = "Edge-TTS rejected connection (HTTP 403). Check network/clock or update edge-tts."
+        else:
+            short_err = err_msg.splitlines()[0][:120]
+        self.lbl_status.configure(text=f"● Error: {short_err}", text_color="#FF5252")
 
     def _schedule_playback_poll(self):
         if self._playback_poll_id is not None:

@@ -60,7 +60,7 @@ class TestDocumentParser(unittest.TestCase):
 
         extracted = DocumentParser.extract_text(path)
         self.assertLess(extracted.index("Top text"), extracted.index("Bottom text"))
-        self.assertIn("Notes: Speaker note here", extracted)
+        self.assertIn("Notes:\nSpeaker note here", extracted)
 
     def test_pdf_clean_and_extract(self):
         path = os.path.join(self.tmpdir.name, "sample.pdf")
