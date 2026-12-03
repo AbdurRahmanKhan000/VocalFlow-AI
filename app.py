@@ -1,3 +1,4 @@
+import json
 import os
 import threading
 import tkinter as tk
@@ -33,10 +34,16 @@ class VocalFlowApp(ctk.CTk):
 
         self.is_playing = False
         self.is_paused = False
+        self.is_synthesizing = False
         self.last_synthesized_key = None
         self._playback_poll_id = None
+        self._config_path = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "config.json"
+        )
 
         self._build_ui()
+        self._load_config()
+        self._bind_shortcuts()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
     def _build_ui(self):
@@ -377,6 +384,17 @@ class VocalFlowApp(ctk.CTk):
         )
         self.btn_export_mp3.pack(side="left", padx=8, pady=12)
 
+        self.btn_clear_tts = ctk.CTkButton(
+            self.ctrl_frame,
+            text="🗑️ Clear",
+            fg_color="#262633",
+            hover_color="#3B3B52",
+            height=40,
+            width=75,
+            command=self._clear_tts_workspace,
+        )
+        self.btn_clear_tts.pack(side="left", padx=8, pady=12)
+
         ctk.CTkLabel(self.ctrl_frame, text="Vol:", font=ctk.CTkFont(size=12)).pack(
             side="right", padx=(6, 15), pady=12
         )
@@ -542,6 +560,7 @@ class VocalFlowApp(ctk.CTk):
             return
 
         self.stop_playback()
+        self.is_synthesizing = True
         self.btn_generate.configure(state="disabled")
         self.lbl_status.configure(text="● Synthesizing Neural Audio...", text_color="#FFD54F")
         self.progress_bar.configure(mode="determinate", progress_color="#00E676")
@@ -557,14 +576,33 @@ class VocalFlowApp(ctk.CTk):
                 if total > 0:
                     self.after(0, self.progress_bar.set, done / total)
 
+            def _on_first_chunk(first_path: str):
+                self.after(0, self._on_stream_started, first_path)
+
             self.tts_engine.generate_audio_sync(
-                text, voice_key, rate, pitch=pitch, on_progress=_on_prog
+                text,
+                voice_key,
+                rate,
+                pitch=pitch,
+                on_progress=_on_prog,
+                on_first_chunk_ready=_on_first_chunk,
             )
             self.after(0, self._on_generation_success, synth_key)
         except Exception as e:
             self.after(0, self._on_generation_failure, str(e))
 
+    def _on_stream_started(self, first_path: str):
+        if not self.is_playing:
+            self.btn_play.configure(state="normal", fg_color="#FFB300", text="Pause")
+            self.btn_stop.configure(state="normal", fg_color="#FF5252")
+            self.lbl_status.configure(text="● Streaming Neural Audio...", text_color="#00E676")
+            self.tts_engine.play_audio(volume=self.slider_volume.get(), file_path=first_path)
+            self.is_playing = True
+            self.is_paused = False
+            self._schedule_playback_poll()
+
     def _on_generation_success(self, synth_key: tuple):
+        self.is_synthesizing = False
         self.last_synthesized_key = synth_key
         self.progress_bar.stop()
         self.progress_bar.configure(mode="determinate")
@@ -573,14 +611,16 @@ class VocalFlowApp(ctk.CTk):
         self.btn_play.configure(state="normal", fg_color="#FFB300", text="Pause")
         self.btn_stop.configure(state="normal", fg_color="#FF5252")
         self.btn_export_mp3.configure(state="normal", fg_color="#2979FF")
-        self.lbl_status.configure(text="● Playing Neural Audio", text_color="#00E676")
 
-        self.tts_engine.play_audio(volume=self.slider_volume.get())
-        self.is_playing = True
-        self.is_paused = False
-        self._schedule_playback_poll()
+        if not self.is_playing:
+            self.lbl_status.configure(text="● Playing Neural Audio", text_color="#00E676")
+            self.tts_engine.play_audio(volume=self.slider_volume.get())
+            self.is_playing = True
+            self.is_paused = False
+            self._schedule_playback_poll()
 
     def _on_generation_failure(self, err_msg: str):
+        self.is_synthesizing = False
         self.progress_bar.stop()
         self.progress_bar.configure(mode="determinate")
         self.progress_bar.set(0.0)
@@ -598,7 +638,21 @@ class VocalFlowApp(ctk.CTk):
     def _poll_playback(self):
         self._playback_poll_id = None
         if self.is_playing and not self.is_paused:
-            if not self.tts_engine.is_busy():
+            if self.tts_engine.is_busy():
+                elapsed = self.tts_engine.get_elapsed_seconds()
+                mins, secs = divmod(elapsed, 60)
+                prefix = "Streaming" if self.is_synthesizing else "Playing"
+                self.lbl_status.configure(
+                    text=f"● {prefix} Neural Audio ({mins:02d}:{secs:02d})",
+                    text_color="#00E676",
+                )
+            else:
+                if self.tts_engine.advance_queue(volume=self.slider_volume.get()):
+                    self._schedule_playback_poll()
+                    return
+                if self.is_synthesizing or self.tts_engine.has_queued_chunks():
+                    self._schedule_playback_poll()
+                    return
                 self.is_playing = False
                 self.is_paused = False
                 self.btn_play.configure(text="Replay", fg_color="#2979FF")
@@ -654,7 +708,73 @@ class VocalFlowApp(ctk.CTk):
             except Exception as e:
                 self.lbl_status.configure(text=f"● Export Error: {e}", text_color="#FF5252")
 
+    def _clear_tts_workspace(self):
+        self.stop_playback()
+        self.txt_tts_input.delete("1.0", tk.END)
+        self.lbl_file_path.configure(text="No document selected", text_color="#6C6C80")
+        self._update_text_stats()
+        self.lbl_status.configure(text="● Cleared TTS workspace", text_color="#00E676")
+
+    def _bind_shortcuts(self):
+        self.bind("<Control-Return>", lambda _e: self.start_generation_thread())
+        self.bind("<Control-s>", self._shortcut_export)
+        self.bind("<Escape>", self._shortcut_stop)
+
+    def _shortcut_export(self, _event=None):
+        if self.tabview.get() == "🎙️ Speech-to-Text (STT)":
+            self.action_export_text()
+        elif self.btn_export_mp3.cget("state") == "normal":
+            self.export_mp3()
+
+    def _shortcut_stop(self, _event=None):
+        if self.stt_engine.is_dictating:
+            self.toggle_stt_dictation()
+        elif self.is_playing or self.is_paused:
+            self.stop_playback()
+
+    def _load_config(self):
+        if not os.path.isfile(self._config_path):
+            return
+        try:
+            with open(self._config_path, "r", encoding="utf-8") as f:
+                cfg = json.load(f)
+            if not isinstance(cfg, dict):
+                return
+            if cfg.get("voice") in TTSEngine.VOICES:
+                self.combo_voice.set(cfg["voice"])
+            if cfg.get("rate") in ["-25%", "-10%", "+0%", "+15%", "+30%", "+50%"]:
+                self.combo_rate.set(cfg["rate"])
+            if cfg.get("pitch") in ["-20Hz", "-10Hz", "+0Hz", "+10Hz", "+20Hz"]:
+                self.combo_pitch.set(cfg["pitch"])
+            if isinstance(cfg.get("volume"), (int, float)):
+                self.slider_volume.set(max(0.0, min(1.0, float(cfg["volume"]))))
+            if cfg.get("stt_language") in STTEngine.LANGUAGES:
+                self.combo_stt_lang.set(cfg["stt_language"])
+            if cfg.get("stt_mic") in self._mic_map:
+                self.combo_stt_mic.set(cfg["stt_mic"])
+            if cfg.get("active_tab") in ("🎙️ Speech-to-Text (STT)", "🔊 Text-to-Speech (TTS)"):
+                self.tabview.set(cfg["active_tab"])
+        except Exception:
+            pass
+
+    def _save_config(self):
+        cfg = {
+            "voice": self.combo_voice.get(),
+            "rate": self.combo_rate.get(),
+            "pitch": self.combo_pitch.get(),
+            "volume": round(float(self.slider_volume.get()), 2),
+            "stt_language": self.combo_stt_lang.get(),
+            "stt_mic": self.combo_stt_mic.get(),
+            "active_tab": self.tabview.get(),
+        }
+        try:
+            with open(self._config_path, "w", encoding="utf-8") as f:
+                json.dump(cfg, f, indent=2)
+        except Exception:
+            pass
+
     def _on_close(self):
+        self._save_config()
         self.stt_engine.stop_dictation()
         self.stop_playback()
         self.tts_engine.shutdown(clean_cache=True)

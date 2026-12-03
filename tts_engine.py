@@ -1,8 +1,10 @@
 import asyncio
+from collections import deque
 import hashlib
 import os
 import re
 import shutil
+import threading
 from typing import Callable, Optional
 import edge_tts
 import pygame
@@ -34,6 +36,8 @@ class TTSEngine:
         self.output_dir = os.path.abspath(output_dir)
         os.makedirs(self.output_dir, exist_ok=True)
         self.current_audio_file: Optional[str] = None
+        self._playback_queue: deque[str] = deque()
+        self._playback_lock = threading.Lock()
         self._mixer_ready = False
         self._init_mixer()
 
@@ -134,9 +138,17 @@ class TTSEngine:
         rate: str = "+0%",
         pitch: str = "+0Hz",
         on_progress: Optional[Callable[[int, int], None]] = None,
+        on_first_chunk_ready: Optional[Callable[[str], None]] = None,
     ) -> str:
         return asyncio.run(
-            self._generate_audio(text, voice_key, rate, pitch, on_progress=on_progress)
+            self._generate_audio(
+                text,
+                voice_key,
+                rate,
+                pitch,
+                on_progress=on_progress,
+                on_first_chunk_ready=on_first_chunk_ready,
+            )
         )
 
     async def _synthesize_chunk(
@@ -165,6 +177,7 @@ class TTSEngine:
         rate: str = "+0%",
         pitch: str = "+0Hz",
         on_progress: Optional[Callable[[int, int], None]] = None,
+        on_first_chunk_ready: Optional[Callable[[str], None]] = None,
     ) -> str:
         if not text or not text.strip():
             raise ValueError("Cannot synthesize empty text.")
@@ -186,6 +199,8 @@ class TTSEngine:
             self.current_audio_file = target_path
             if on_progress:
                 on_progress(len(chunks), len(chunks))
+            if on_first_chunk_ready:
+                on_first_chunk_ready(target_path)
             return target_path
 
         self.stop_audio()
@@ -201,12 +216,31 @@ class TTSEngine:
         results: dict[int, bytes] = {}
         completed = 0
         total = len(tasks)
+        next_to_stream = 0
+        stream_started = False
+        digest_prefix = os.path.splitext(os.path.basename(target_path))[0]
+
         for coro in asyncio.as_completed(tasks):
             idx, data = await coro
             results[idx] = data
             completed += 1
             if on_progress:
                 on_progress(completed, total)
+
+            if total > 1 and on_first_chunk_ready:
+                while next_to_stream in results:
+                    part_path = os.path.join(
+                        self.output_dir, f"{digest_prefix}_part{next_to_stream}.mp3"
+                    )
+                    with open(part_path, "wb") as pf:
+                        pf.write(results[next_to_stream])
+                    if not stream_started:
+                        stream_started = True
+                        self.current_audio_file = part_path
+                        on_first_chunk_ready(part_path)
+                    else:
+                        self.enqueue_chunk(part_path)
+                    next_to_stream += 1
 
         tmp_path = target_path + ".tmp"
         with open(tmp_path, "wb") as f:
@@ -215,6 +249,8 @@ class TTSEngine:
         os.replace(tmp_path, target_path)
 
         self.current_audio_file = target_path
+        if total == 1 and on_first_chunk_ready:
+            on_first_chunk_ready(target_path)
         self._evict_old_cache()
         return target_path
 
@@ -247,12 +283,43 @@ class TTSEngine:
             result[label] = short_name
         return result
 
-    def play_audio(self, volume: float = 1.0):
+    def enqueue_chunk(self, file_path: str):
+        with self._playback_lock:
+            self._playback_queue.append(file_path)
+
+    def advance_queue(self, volume: float = 1.0) -> bool:
+        """Plays the next queued chunk if the mixer is idle. Returns True if a chunk started."""
+        if not self._mixer_ready or self.is_busy():
+            return False
+        with self._playback_lock:
+            if not self._playback_queue:
+                return False
+            next_file = self._playback_queue.popleft()
+        if os.path.exists(next_file):
+            pygame.mixer.music.load(next_file)
+            pygame.mixer.music.set_volume(max(0.0, min(1.0, float(volume))))
+            pygame.mixer.music.play()
+            return True
+        return False
+
+    def has_queued_chunks(self) -> bool:
+        with self._playback_lock:
+            return len(self._playback_queue) > 0
+
+    def get_elapsed_seconds(self) -> int:
+        if self._mixer_ready and pygame.mixer.get_init():
+            pos_ms = pygame.mixer.music.get_pos()
+            if pos_ms >= 0:
+                return pos_ms // 1000
+        return 0
+
+    def play_audio(self, volume: float = 1.0, file_path: Optional[str] = None):
+        target = file_path or self.current_audio_file
         if not self._mixer_ready:
             self._init_mixer()
-        if self._mixer_ready and self.current_audio_file and os.path.exists(self.current_audio_file):
+        if self._mixer_ready and target and os.path.exists(target):
             if not pygame.mixer.music.get_busy():
-                pygame.mixer.music.load(self.current_audio_file)
+                pygame.mixer.music.load(target)
                 pygame.mixer.music.set_volume(max(0.0, min(1.0, float(volume))))
                 pygame.mixer.music.play()
 
@@ -274,6 +341,8 @@ class TTSEngine:
             pygame.mixer.music.unpause()
 
     def stop_audio(self):
+        with self._playback_lock:
+            self._playback_queue.clear()
         if self._mixer_ready and pygame.mixer.get_init():
             pygame.mixer.music.stop()
             pygame.mixer.music.unload()

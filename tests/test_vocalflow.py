@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 import docx
-import fitz
+import pymupdf
 from pptx import Presentation
 from pptx.util import Inches
 
@@ -64,7 +64,7 @@ class TestDocumentParser(unittest.TestCase):
 
     def test_pdf_clean_and_extract(self):
         path = os.path.join(self.tmpdir.name, "sample.pdf")
-        doc = fitz.open()
+        doc = pymupdf.open()
         for i in range(1, 4):
             page = doc.new_page()
             page.insert_text((72, 50), "Confidential Header")
@@ -141,6 +141,7 @@ class TestTTSEngine(unittest.TestCase):
                 yield {"type": "audio", "data": self.text.encode("utf-8") + b"|"}
 
         progress_events = []
+        first_chunks = []
         text = ("Sentence one. " * 120).strip()  # > 1500 chars -> multiple chunks
 
         with patch("tts_engine.edge_tts.Communicate", FakeCommunicate):
@@ -150,8 +151,12 @@ class TestTTSEngine(unittest.TestCase):
                 rate="+0%",
                 pitch="+0Hz",
                 on_progress=lambda d, t: progress_events.append((d, t)),
+                on_first_chunk_ready=lambda p: first_chunks.append(p),
             )
             self.assertTrue(os.path.isfile(out1))
+            self.assertEqual(len(first_chunks), 1)
+            self.assertTrue(os.path.isfile(first_chunks[0]))
+            self.assertTrue(self.engine.has_queued_chunks())
             self.assertGreater(call_count, 1)
             self.assertEqual(progress_events[-1][0], progress_events[-1][1])
 

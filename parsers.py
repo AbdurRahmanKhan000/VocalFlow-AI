@@ -2,7 +2,7 @@ import os
 import re
 from collections import Counter
 import docx
-import fitz  # PyMuPDF
+import pymupdf
 from pptx import Presentation
 
 
@@ -123,7 +123,7 @@ class DocumentParser:
 
     @staticmethod
     def _parse_pdf_fast(file_path: str) -> str:
-        with fitz.open(file_path) as doc:
+        with pymupdf.open(file_path) as doc:
             pages_text = [page.get_text("text", sort=True) for page in doc]
         return DocumentParser._clean_pdf_text(pages_text)
 
