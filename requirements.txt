@@ -4,3 +4,5 @@ pygame
 PyMuPDF
 python-docx
 python-pptx
+SpeechRecognition
+PyAudio

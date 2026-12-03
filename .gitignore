@@ -33,7 +33,7 @@ ehthumbs.db
 Desktop.ini
 $RECYCLE.BIN/
 
-# macOS (just in case)
+# macOS
 .DS_Store
 
 # Distribution / Packaging

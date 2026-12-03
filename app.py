@@ -5,6 +5,7 @@ from tkinter import filedialog
 import customtkinter as ctk
 
 from parsers import DocumentParser
+from stt_engine import STTEngine
 from tts_engine import TTSEngine
 from ui_components import AnimatedPulseFrame
 
@@ -17,64 +18,233 @@ class VocalFlowApp(ctk.CTk):
         super().__init__()
 
         self.title("VocalFlow AI — Neural Speech Studio")
-        self.geometry("950x800")
+        self.geometry("1040x920")
         self.configure(fg_color="#0B0B0E")
 
-        self.engine = TTSEngine()
+        self.tts_engine = TTSEngine()
+        self.stt_engine = STTEngine()
+
         self.is_playing = False
         self.is_paused = False
+        self.last_synthesized_key = None
+        self._playback_poll_id = None
 
         self._build_ui()
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
 
     def _build_ui(self):
-        # Header Banner
         self.header_frame = ctk.CTkFrame(self, fg_color="transparent")
         self.header_frame.pack(fill="x", padx=25, pady=(15, 5))
 
         self.lbl_title = ctk.CTkLabel(
-            self.header_frame, text="⚡ VOCALFLOW AI", font=ctk.CTkFont(size=28, weight="bold"), text_color="#00E676"
+            self.header_frame,
+            text="⚡ VOCALFLOW AI",
+            font=ctk.CTkFont(size=28, weight="bold"),
+            text_color="#00E676",
         )
         self.lbl_title.pack(anchor="w")
 
         self.lbl_subtitle = ctk.CTkLabel(
             self.header_frame,
-            text="Ultra-Fast Neural Text & Document Speech Engine",
+            text="Bidirectional Speech Studio — Ultra-Fast Recognition & Neural TTS Ingestion",
             font=ctk.CTkFont(size=12),
             text_color="#6C6C80",
         )
         self.lbl_subtitle.pack(anchor="w")
 
-        # Quick Text Entry Bar
-        self.quick_frame = ctk.CTkFrame(self, fg_color="#141419", corner_radius=12, border_width=1, border_color="#1F1F28")
-        self.quick_frame.pack(fill="x", padx=25, pady=8)
+        self.tabview = ctk.CTkTabview(
+            self,
+            fg_color="#141419",
+            border_width=1,
+            border_color="#1F1F28",
+            segmented_button_selected_color="#00E676",
+            segmented_button_selected_hover_color="#00C853",
+            text_color="#E0E0E5",
+        )
+        self.tabview.pack(fill="both", expand=True, padx=25, pady=8)
 
-        self.lbl_quick = ctk.CTkLabel(self.quick_frame, text="Quick Voice Bar:", font=ctk.CTkFont(weight="bold", size=13))
-        self.lbl_quick.pack(side="left", padx=15, pady=12)
+        self.tab_stt = self.tabview.add("🎙️ Speech-to-Text (STT)")
+        self.tab_tts = self.tabview.add("🔊 Text-to-Speech (TTS)")
 
-        self.entry_quick = ctk.CTkEntry(
-            self.quick_frame,
-            placeholder_text="Type or paste a quick sentence here to speak instantly...",
+        self._build_stt_page()
+        self._build_tts_page()
+
+        self.status_frame = ctk.CTkFrame(self, fg_color="transparent")
+        self.status_frame.pack(fill="x", padx=25, pady=(2, 10))
+
+        self.lbl_status = ctk.CTkLabel(
+            self.status_frame, text="● Ready", text_color="#00E676", font=ctk.CTkFont(size=12)
+        )
+        self.lbl_status.pack(side="left")
+
+        self.progress_bar = ctk.CTkProgressBar(self.status_frame, height=6, progress_color="#00E676")
+        self.progress_bar.set(0.0)
+        self.progress_bar.pack(side="right", fill="x", expand=True, padx=(20, 0))
+
+    # --- PAGE 1: STT BUILDER ---
+    def _build_stt_page(self):
+        self.action_bar = ctk.CTkFrame(
+            self.tab_stt, fg_color="#181820", corner_radius=10, border_width=1, border_color="#2A2A38"
+        )
+        self.action_bar.pack(fill="x", padx=10, pady=8)
+
+        self.btn_dictate_stt = ctk.CTkButton(
+            self.action_bar,
+            text="🎙️ Dictate Speech",
+            fg_color="#FF1744",
+            text_color="#FFFFFF",
+            hover_color="#D50000",
+            height=36,
+            font=ctk.CTkFont(weight="bold"),
+            command=self.toggle_stt_dictation,
+        )
+        self.btn_dictate_stt.pack(side="left", padx=10, pady=8)
+
+        self.btn_copy = ctk.CTkButton(
+            self.action_bar,
+            text="📋 Copy",
+            fg_color="#262633",
+            hover_color="#3B3B52",
+            height=36,
+            width=80,
+            font=ctk.CTkFont(size=12, weight="bold"),
+            command=self.action_copy_text,
+        )
+        self.btn_copy.pack(side="left", padx=4, pady=8)
+
+        self.btn_export = ctk.CTkButton(
+            self.action_bar,
+            text="💾 Export (TXT/DOCX)",
+            fg_color="#262633",
+            hover_color="#3B3B52",
+            height=36,
+            font=ctk.CTkFont(size=12, weight="bold"),
+            command=self.action_export_text,
+        )
+        self.btn_export.pack(side="left", padx=4, pady=8)
+
+        self.btn_clear_stt = ctk.CTkButton(
+            self.action_bar,
+            text="🗑️ Clear",
+            fg_color="#262633",
+            hover_color="#3B3B52",
+            height=36,
+            width=75,
+            font=ctk.CTkFont(size=12, weight="bold"),
+            command=lambda: self.txt_stt_preview.delete("1.0", tk.END),
+        )
+        self.btn_clear_stt.pack(side="left", padx=4, pady=8)
+
+        self.btn_send_tts = ctk.CTkButton(
+            self.action_bar,
+            text="🚀 Send to TTS Studio",
+            fg_color="#00E676",
+            text_color="#000000",
+            hover_color="#00C853",
+            height=36,
+            font=ctk.CTkFont(size=12, weight="bold"),
+            command=self.action_send_to_tts,
+        )
+        self.btn_send_tts.pack(side="right", padx=10, pady=8)
+
+        # STT Settings Bar (Language & Microphone)
+        self.stt_settings_bar = ctk.CTkFrame(
+            self.tab_stt, fg_color="#141419", corner_radius=10, border_width=1, border_color="#1F1F28"
+        )
+        self.stt_settings_bar.pack(fill="x", padx=10, pady=(0, 6))
+
+        ctk.CTkLabel(
+            self.stt_settings_bar, text="Language:", font=ctk.CTkFont(size=12)
+        ).pack(side="left", padx=(12, 6), pady=6)
+
+        self.combo_stt_lang = ctk.CTkOptionMenu(
+            self.stt_settings_bar,
+            values=list(STTEngine.LANGUAGES.keys()),
+            fg_color="#0B0B0E",
+            button_color="#262633",
+            button_hover_color="#38384D",
+            width=160,
+        )
+        self.combo_stt_lang.set("English (US)")
+        self.combo_stt_lang.pack(side="left", padx=(0, 16), pady=6)
+
+        ctk.CTkLabel(
+            self.stt_settings_bar, text="Microphone:", font=ctk.CTkFont(size=12)
+        ).pack(side="left", padx=(0, 6), pady=6)
+
+        mics = STTEngine.list_microphones()
+        self._mic_map = {"Default Microphone": None}
+        for idx, name in enumerate(mics):
+            label = f"{idx}: {name[:42]}"
+            self._mic_map[label] = idx
+
+        self.combo_stt_mic = ctk.CTkOptionMenu(
+            self.stt_settings_bar,
+            values=list(self._mic_map.keys()),
+            fg_color="#0B0B0E",
+            button_color="#262633",
+            button_hover_color="#38384D",
+            width=260,
+        )
+        self.combo_stt_mic.set("Default Microphone")
+        self.combo_stt_mic.pack(side="left", padx=(0, 12), pady=6)
+
+        # MAIN STT DISPLAY WORKSPACE
+        self.pulse_container_stt = AnimatedPulseFrame(
+            self.tab_stt, fg_color="#141419", corner_radius=12, border_color="#1F1F28"
+        )
+        self.pulse_container_stt.pack(fill="both", expand=True, padx=10, pady=8)
+
+        self.txt_stt_preview = ctk.CTkTextbox(
+            self.pulse_container_stt,
+            wrap="word",
+            fg_color="#0B0B0E",
+            text_color="#E0E0E5",
+            font=ctk.CTkFont(family="Consolas", size=13),
+            undo=True,
+        )
+        self.txt_stt_preview.pack(fill="both", expand=True, padx=10, pady=10)
+
+    # --- PAGE 2: TTS BUILDER ---
+    def _build_tts_page(self):
+        self.tts_quick_frame = ctk.CTkFrame(
+            self.tab_tts, fg_color="#181820", corner_radius=10, border_width=1, border_color="#262633"
+        )
+        self.tts_quick_frame.pack(fill="x", padx=10, pady=8)
+
+        self.lbl_quick_tts = ctk.CTkLabel(
+            self.tts_quick_frame, text="Quick Input / Speak:", font=ctk.CTkFont(weight="bold", size=13)
+        )
+        self.lbl_quick_tts.pack(side="left", padx=15, pady=12)
+
+        self.entry_quick_tts = ctk.CTkEntry(
+            self.tts_quick_frame,
+            placeholder_text="Type phrase and press Enter to speak immediately...",
             fg_color="#0B0B0E",
             border_color="#262633",
             height=38,
         )
-        self.entry_quick.pack(side="left", fill="x", expand=True, padx=(0, 10), pady=12)
+        self.entry_quick_tts.pack(side="left", fill="x", expand=True, padx=(0, 10), pady=12)
+        self.entry_quick_tts.bind("<Return>", lambda _e: self.speak_quick_input())
 
         self.btn_quick_speak = ctk.CTkButton(
-            self.quick_frame,
-            text="Speak Text",
+            self.tts_quick_frame,
+            text="🗣️ Speak",
             fg_color="#00E676",
             text_color="#000000",
             hover_color="#00C853",
             height=38,
+            width=110,
             font=ctk.CTkFont(weight="bold"),
-            command=self.speak_quick_text,
+            command=self.speak_quick_input,
         )
-        self.btn_quick_speak.pack(side="right", padx=15, pady=12)
+        self.btn_quick_speak.pack(side="right", padx=(0, 15), pady=12)
 
-        # Document & Voice Controls Frame
-        self.settings_frame = ctk.CTkFrame(self, fg_color="#141419", corner_radius=12, border_width=1, border_color="#1F1F28")
-        self.settings_frame.pack(fill="x", padx=25, pady=8)
+        # Settings
+        self.settings_frame = ctk.CTkFrame(
+            self.tab_tts, fg_color="#141419", corner_radius=12, border_width=1, border_color="#1F1F28"
+        )
+        self.settings_frame.pack(fill="x", padx=10, pady=6)
 
         self.btn_file = ctk.CTkButton(
             self.settings_frame,
@@ -85,16 +255,20 @@ class VocalFlowApp(ctk.CTk):
             font=ctk.CTkFont(weight="bold"),
             command=self.browse_file,
         )
-        self.btn_file.grid(row=0, column=0, padx=15, pady=12, sticky="w")
+        self.btn_file.grid(row=0, column=0, padx=15, pady=10, sticky="w")
 
         self.lbl_file_path = ctk.CTkLabel(
             self.settings_frame, text="No document selected", text_color="#6C6C80", font=ctk.CTkFont(size=12)
         )
-        self.lbl_file_path.grid(row=0, column=1, columnspan=3, padx=10, pady=12, sticky="w")
+        self.lbl_file_path.grid(row=0, column=1, columnspan=3, padx=10, pady=10, sticky="w")
 
-        # Voice Selector
-        self.lbl_voice = ctk.CTkLabel(self.settings_frame, text="Voice Accent:", font=ctk.CTkFont(size=13))
-        self.lbl_voice.grid(row=1, column=0, padx=15, pady=(0, 12), sticky="w")
+        self.lbl_stats = ctk.CTkLabel(
+            self.settings_frame, text="0 words • ~0s", text_color="#6C6C80", font=ctk.CTkFont(size=12)
+        )
+        self.lbl_stats.grid(row=0, column=4, columnspan=2, padx=15, pady=10, sticky="e")
+
+        self.lbl_voice = ctk.CTkLabel(self.settings_frame, text="Voice:", font=ctk.CTkFont(size=13))
+        self.lbl_voice.grid(row=1, column=0, padx=15, pady=(0, 10), sticky="w")
 
         self.combo_voice = ctk.CTkOptionMenu(
             self.settings_frame,
@@ -102,13 +276,12 @@ class VocalFlowApp(ctk.CTk):
             fg_color="#0B0B0E",
             button_color="#262633",
             button_hover_color="#38384D",
-            width=260,
+            width=240,
         )
-        self.combo_voice.grid(row=1, column=1, padx=10, pady=(0, 12), sticky="w")
+        self.combo_voice.grid(row=1, column=1, padx=8, pady=(0, 10), sticky="w")
 
-        # Speed Rate Selector
-        self.lbl_rate = ctk.CTkLabel(self.settings_frame, text="Speed Rate:", font=ctk.CTkFont(size=13))
-        self.lbl_rate.grid(row=1, column=2, padx=15, pady=(0, 12), sticky="w")
+        self.lbl_rate = ctk.CTkLabel(self.settings_frame, text="Speed:", font=ctk.CTkFont(size=13))
+        self.lbl_rate.grid(row=1, column=2, padx=(10, 4), pady=(0, 10), sticky="w")
 
         self.combo_rate = ctk.CTkOptionMenu(
             self.settings_frame,
@@ -116,40 +289,43 @@ class VocalFlowApp(ctk.CTk):
             fg_color="#0B0B0E",
             button_color="#262633",
             button_hover_color="#38384D",
-            width=100,
+            width=90,
+            command=lambda _v: self._update_text_stats(),
         )
         self.combo_rate.set("+0%")
-        self.combo_rate.grid(row=1, column=3, padx=10, pady=(0, 12), sticky="w")
+        self.combo_rate.grid(row=1, column=3, padx=4, pady=(0, 10), sticky="w")
 
-        # Text Display Area
-        self.pulse_container = AnimatedPulseFrame(self, fg_color="#141419", corner_radius=12, border_color="#1F1F28")
-        self.pulse_container.pack(fill="both", expand=True, padx=25, pady=8)
+        self.lbl_pitch = ctk.CTkLabel(self.settings_frame, text="Pitch:", font=ctk.CTkFont(size=13))
+        self.lbl_pitch.grid(row=1, column=4, padx=(10, 4), pady=(0, 10), sticky="w")
 
-        self.txt_preview = ctk.CTkTextbox(
-            self.pulse_container,
+        self.combo_pitch = ctk.CTkOptionMenu(
+            self.settings_frame,
+            values=["-20Hz", "-10Hz", "+0Hz", "+10Hz", "+20Hz"],
+            fg_color="#0B0B0E",
+            button_color="#262633",
+            button_hover_color="#38384D",
+            width=95,
+        )
+        self.combo_pitch.set("+0Hz")
+        self.combo_pitch.grid(row=1, column=5, padx=(4, 15), pady=(0, 10), sticky="w")
+
+        # Workspace
+        self.txt_tts_input = ctk.CTkTextbox(
+            self.tab_tts,
             wrap="word",
             fg_color="#0B0B0E",
             text_color="#E0E0E5",
             font=ctk.CTkFont(family="Consolas", size=13),
             undo=True,
         )
-        self.txt_preview.pack(fill="both", expand=True, padx=10, pady=10)
-        self.txt_preview.insert("1.0", "Document preview or raw text will appear here...")
+        self.txt_tts_input.pack(fill="both", expand=True, padx=10, pady=8)
+        self.txt_tts_input.bind("<KeyRelease>", lambda _e: self._update_text_stats())
 
-        # Progress & Status Display
-        self.status_frame = ctk.CTkFrame(self, fg_color="transparent")
-        self.status_frame.pack(fill="x", padx=25, pady=2)
-
-        self.lbl_status = ctk.CTkLabel(self.status_frame, text="● Ready", text_color="#00E676", font=ctk.CTkFont(size=12))
-        self.lbl_status.pack(side="left")
-
-        self.progress_bar = ctk.CTkProgressBar(self.status_frame, height=6, progress_color="#00E676")
-        self.progress_bar.set(0.0)
-        self.progress_bar.pack(side="right", fill="x", expand=True, padx=(20, 0))
-
-        # Bottom Control Bar
-        self.ctrl_frame = ctk.CTkFrame(self, fg_color="#141419", corner_radius=12, border_width=1, border_color="#1F1F28")
-        self.ctrl_frame.pack(fill="x", padx=25, pady=12)
+        # Controls
+        self.ctrl_frame = ctk.CTkFrame(
+            self.tab_tts, fg_color="#141419", corner_radius=12, border_width=1, border_color="#1F1F28"
+        )
+        self.ctrl_frame.pack(fill="x", padx=10, pady=8)
 
         self.btn_generate = ctk.CTkButton(
             self.ctrl_frame,
@@ -165,7 +341,7 @@ class VocalFlowApp(ctk.CTk):
 
         self.btn_play = ctk.CTkButton(
             self.ctrl_frame,
-            text="Play",
+            text="Play / Pause",
             fg_color="#262633",
             height=40,
             state="disabled",
@@ -183,108 +359,299 @@ class VocalFlowApp(ctk.CTk):
         )
         self.btn_stop.pack(side="left", padx=8, pady=12)
 
+        self.btn_export_mp3 = ctk.CTkButton(
+            self.ctrl_frame,
+            text="💾 Save MP3",
+            fg_color="#262633",
+            hover_color="#3B3B52",
+            height=40,
+            state="disabled",
+            command=self.export_mp3,
+        )
+        self.btn_export_mp3.pack(side="left", padx=8, pady=12)
+
+        ctk.CTkLabel(self.ctrl_frame, text="Vol:", font=ctk.CTkFont(size=12)).pack(
+            side="right", padx=(6, 15), pady=12
+        )
+        self.slider_volume = ctk.CTkSlider(
+            self.ctrl_frame,
+            from_=0.0,
+            to=1.0,
+            width=110,
+            command=self.tts_engine.set_playback_volume,
+        )
+        self.slider_volume.set(1.0)
+        self.slider_volume.pack(side="right", padx=6, pady=12)
+
+    # --- STATS ---
+    def _update_text_stats(self):
+        text = self.txt_tts_input.get("1.0", tk.END).strip()
+        words = len(text.split()) if text else 0
+        rate_str = self.combo_rate.get().replace("%", "")
+        try:
+            rate_mult = 1.0 + (int(rate_str) / 100.0)
+        except ValueError:
+            rate_mult = 1.0
+        est_seconds = int((words / (150.0 * max(0.5, rate_mult))) * 60) if words else 0
+        if est_seconds >= 60:
+            dur = f"~{est_seconds // 60}m {est_seconds % 60}s"
+        else:
+            dur = f"~{est_seconds}s"
+        self.lbl_stats.configure(text=f"{words} words • {dur}")
+
+    # --- STT DICTATION ---
+    def toggle_stt_dictation(self):
+        if not self.stt_engine.is_dictating:
+            lang_label = self.combo_stt_lang.get()
+            lang_code = STTEngine.LANGUAGES.get(lang_label, "en-US")
+            mic_idx = self._mic_map.get(self.combo_stt_mic.get())
+
+            self.btn_dictate_stt.configure(text="🛑 Stop Listening", fg_color="#FF5252")
+            self.lbl_status.configure(text="● Calibrating microphone...", text_color="#FFD54F")
+            self.progress_bar.configure(mode="indeterminate", progress_color="#FF1744")
+            self.progress_bar.start()
+            self.pulse_container_stt.start_pulse(color_theme="red")
+
+            self.stt_engine.start_toggle_dictation(
+                on_success=lambda t: self.after(0, self._on_stt_success, t),
+                on_error=lambda e: self.after(0, self._on_stt_failure, e),
+                on_ready=lambda: self.after(0, self._on_stt_ready),
+                language=lang_code,
+                device_index=mic_idx,
+            )
+        else:
+            self.stt_engine.stop_dictation()
+            self._reset_stt_ui()
+            self.lbl_status.configure(text="● Dictation stopped.", text_color="#00E676")
+
+    def _on_stt_ready(self):
+        if self.stt_engine.is_dictating:
+            self.lbl_status.configure(
+                text="● Listening continuously... Click Stop when done", text_color="#FF1744"
+            )
+
+    def _on_stt_success(self, text: str):
+        self.txt_stt_preview.insert(tk.END, f"{text}\n")
+        self.txt_stt_preview.see(tk.END)
+        self.lbl_status.configure(text="● Transcribed phrase!", text_color="#00E676")
+
+    def _on_stt_failure(self, err_msg: str):
+        if not self.stt_engine.is_dictating:
+            self._reset_stt_ui()
+        self.lbl_status.configure(text=f"● STT: {err_msg}", text_color="#FF5252")
+
+    def _reset_stt_ui(self):
+        self.btn_dictate_stt.configure(text="🎙️ Dictate Speech", fg_color="#FF1744")
+        self.pulse_container_stt.stop_pulse()
+        self.progress_bar.stop()
+        self.progress_bar.configure(mode="determinate", progress_color="#00E676")
+        self.progress_bar.set(0.0)
+
+    # --- STT ACTIONS ---
+    def action_copy_text(self):
+        text = self.txt_stt_preview.get("1.0", tk.END).strip()
+        if text:
+            self.clipboard_clear()
+            self.clipboard_append(text)
+            self.lbl_status.configure(text="● Copied text to clipboard!", text_color="#00E676")
+
+    def action_export_text(self):
+        text = self.txt_stt_preview.get("1.0", tk.END).strip()
+        if text:
+            file_path = filedialog.asksaveasfilename(
+                defaultextension=".docx",
+                filetypes=[("Word Document", "*.docx"), ("Text File", "*.txt")],
+            )
+            if file_path:
+                try:
+                    DocumentParser.export_text(text, file_path)
+                    self.lbl_status.configure(
+                        text=f"● Saved to {os.path.basename(file_path)}", text_color="#00E676"
+                    )
+                except Exception as e:
+                    self.lbl_status.configure(text=f"● Export Error: {e}", text_color="#FF5252")
+
+    def action_send_to_tts(self):
+        text = self.txt_stt_preview.get("1.0", tk.END).strip()
+        if text:
+            self.txt_tts_input.delete("1.0", tk.END)
+            self.txt_tts_input.insert("1.0", text)
+            self._update_text_stats()
+            self.tabview.set("🔊 Text-to-Speech (TTS)")
+            self.lbl_status.configure(text="● Transferred text to TTS workspace!", text_color="#00E676")
+
+    # --- TTS QUICK SPEAK ---
+    def speak_quick_input(self):
+        text = self.entry_quick_tts.get().strip()
+        if text:
+            self.txt_tts_input.delete("1.0", tk.END)
+            self.txt_tts_input.insert("1.0", text)
+            self._update_text_stats()
+            self.start_generation_thread()
+
+    # --- TTS ENGINE ---
     def browse_file(self):
         file_path = filedialog.askopenfilename(
             filetypes=[("Supported Documents", "*.pdf *.docx *.pptx *.txt"), ("All Files", "*.*")]
         )
-        if file_path:
-            self.stop_playback()
-            self.lbl_file_path.configure(text=os.path.basename(file_path), text_color="#00E676")
-            try:
-                self.progress_bar.configure(mode="indeterminate")
-                self.progress_bar.start()
-                extracted = DocumentParser.extract_text(file_path)
-                self.txt_preview.delete("1.0", tk.END)
-                self.txt_preview.insert("1.0", extracted)
-                self.progress_bar.stop()
-                self.progress_bar.configure(mode="determinate")
-                self.progress_bar.set(1.0)
-                self.lbl_status.configure(text=f"● Parsed ({len(extracted)} chars)", text_color="#00E676")
-            except Exception as e:
-                self.progress_bar.stop()
-                self.lbl_status.configure(text=f"● Parse Error: {str(e)}", text_color="#FF5252")
+        if not file_path:
+            return
+        self.stop_playback()
+        self.lbl_file_path.configure(text=f"Loading {os.path.basename(file_path)}...", text_color="#FFD54F")
+        self.lbl_status.configure(text="● Extracting document text...", text_color="#FFD54F")
 
-    def speak_quick_text(self):
-        text = self.entry_quick.get().strip()
-        if text:
-            self.stop_playback()
-            self.txt_preview.delete("1.0", tk.END)
-            self.txt_preview.insert("1.0", text)
-            self.start_generation_thread()
+        def _parse_worker():
+            try:
+                extracted = DocumentParser.extract_text(file_path)
+                self.after(0, self._on_file_parsed, file_path, extracted)
+            except Exception as e:
+                self.after(0, self._on_file_parse_error, str(e))
+
+        threading.Thread(target=_parse_worker, daemon=True).start()
+
+    def _on_file_parsed(self, file_path: str, extracted: str):
+        self.lbl_file_path.configure(text=os.path.basename(file_path), text_color="#00E676")
+        self.txt_tts_input.delete("1.0", tk.END)
+        self.txt_tts_input.insert("1.0", extracted)
+        self._update_text_stats()
+        self.lbl_status.configure(text="● Document loaded!", text_color="#00E676")
+
+    def _on_file_parse_error(self, err_msg: str):
+        self.lbl_file_path.configure(text="Load failed", text_color="#FF5252")
+        self.lbl_status.configure(text=f"● Parse Error: {err_msg}", text_color="#FF5252")
 
     def start_generation_thread(self):
-        text = self.txt_preview.get("1.0", tk.END).strip()
+        text = self.txt_tts_input.get("1.0", tk.END).strip()
         if not text:
-            self.lbl_status.configure(text="● Error: Text area is empty.", text_color="#FF5252")
+            return
+
+        voice_key = self.combo_voice.get()
+        rate = self.combo_rate.get()
+        pitch = self.combo_pitch.get()
+        synth_key = (text, voice_key, rate, pitch)
+
+        if synth_key == self.last_synthesized_key and self.tts_engine.current_audio_file and os.path.isfile(self.tts_engine.current_audio_file):
+            self._on_generation_success(synth_key)
             return
 
         self.stop_playback()
         self.btn_generate.configure(state="disabled")
         self.lbl_status.configure(text="● Synthesizing Neural Audio...", text_color="#FFD54F")
-        self.progress_bar.configure(mode="indeterminate")
-        self.progress_bar.start()
-        self.pulse_container.start_pulse()
+        self.progress_bar.configure(mode="determinate", progress_color="#00E676")
+        self.progress_bar.set(0.0)
 
-        threading.Thread(target=self._async_pipeline, args=(text,), daemon=True).start()
+        threading.Thread(
+            target=self._async_pipeline, args=(text, voice_key, rate, pitch, synth_key), daemon=True
+        ).start()
 
-    def _async_pipeline(self, text):
+    def _async_pipeline(self, text: str, voice_key: str, rate: str, pitch: str, synth_key: tuple):
         try:
-            voice_key = self.combo_voice.get()
-            rate = self.combo_rate.get()
-            self.engine.generate_audio_sync(text, voice_key, rate)
-            self.after(0, self._on_generation_success)
+            def _on_prog(done: int, total: int):
+                if total > 0:
+                    self.after(0, self.progress_bar.set, done / total)
+
+            self.tts_engine.generate_audio_sync(
+                text, voice_key, rate, pitch=pitch, on_progress=_on_prog
+            )
+            self.after(0, self._on_generation_success, synth_key)
         except Exception as e:
             self.after(0, self._on_generation_failure, str(e))
 
-    def _on_generation_success(self):
-        self.pulse_container.stop_pulse()
+    def _on_generation_success(self, synth_key: tuple):
+        self.last_synthesized_key = synth_key
         self.progress_bar.stop()
         self.progress_bar.configure(mode="determinate")
         self.progress_bar.set(1.0)
         self.btn_generate.configure(state="normal")
-        self.btn_play.configure(state="normal", fg_color="#2979FF", text="Pause")
+        self.btn_play.configure(state="normal", fg_color="#FFB300", text="Pause")
         self.btn_stop.configure(state="normal", fg_color="#FF5252")
-        self.lbl_status.configure(text="● Generation Complete!", text_color="#00E676")
+        self.btn_export_mp3.configure(state="normal", fg_color="#2979FF")
+        self.lbl_status.configure(text="● Playing Neural Audio", text_color="#00E676")
 
-        # Auto Play
-        self.engine.play_audio()
+        self.tts_engine.play_audio(volume=self.slider_volume.get())
         self.is_playing = True
         self.is_paused = False
+        self._schedule_playback_poll()
 
-    def _on_generation_failure(self, err_msg):
-        self.pulse_container.stop_pulse()
+    def _on_generation_failure(self, err_msg: str):
         self.progress_bar.stop()
         self.progress_bar.configure(mode="determinate")
         self.progress_bar.set(0.0)
         self.btn_generate.configure(state="normal")
         self.lbl_status.configure(text=f"● Error: {err_msg}", text_color="#FF5252")
 
+    def _schedule_playback_poll(self):
+        if self._playback_poll_id is not None:
+            try:
+                self.after_cancel(self._playback_poll_id)
+            except Exception:
+                pass
+        self._playback_poll_id = self.after(250, self._poll_playback)
+
+    def _poll_playback(self):
+        self._playback_poll_id = None
+        if self.is_playing and not self.is_paused:
+            if not self.tts_engine.is_busy():
+                self.is_playing = False
+                self.is_paused = False
+                self.btn_play.configure(text="Replay", fg_color="#2979FF")
+                self.lbl_status.configure(text="● Playback finished", text_color="#00E676")
+                return
+            self._schedule_playback_poll()
+
     def toggle_playback(self):
         if not self.is_playing and not self.is_paused:
-            self.engine.play_audio()
+            self.tts_engine.play_audio(volume=self.slider_volume.get())
             self.is_playing = True
             self.btn_play.configure(text="Pause", fg_color="#FFB300")
-            self.lbl_status.configure(text="● Playing Audio...", text_color="#2979FF")
+            self.lbl_status.configure(text="● Playing Neural Audio", text_color="#00E676")
+            self._schedule_playback_poll()
         elif self.is_playing and not self.is_paused:
-            self.engine.pause_audio()
+            self.tts_engine.pause_audio()
             self.is_playing = False
             self.is_paused = True
             self.btn_play.configure(text="Resume", fg_color="#2979FF")
-            self.lbl_status.configure(text="● Audio Paused.", text_color="#FFD54F")
+            self.lbl_status.configure(text="● Paused", text_color="#FFD54F")
         elif self.is_paused:
-            self.engine.unpause_audio()
+            self.tts_engine.unpause_audio()
             self.is_playing = True
             self.is_paused = False
             self.btn_play.configure(text="Pause", fg_color="#FFB300")
-            self.lbl_status.configure(text="● Playing Audio...", text_color="#2979FF")
+            self.lbl_status.configure(text="● Playing Neural Audio", text_color="#00E676")
+            self._schedule_playback_poll()
 
     def stop_playback(self):
-        self.engine.stop_audio()
+        if self._playback_poll_id is not None:
+            try:
+                self.after_cancel(self._playback_poll_id)
+            except Exception:
+                pass
+            self._playback_poll_id = None
+        self.tts_engine.stop_audio()
         self.is_playing = False
         self.is_paused = False
-        self.btn_play.configure(text="Play", fg_color="#262633", state="disabled")
+        self.btn_play.configure(text="Play / Pause", fg_color="#262633", state="disabled")
         self.btn_stop.configure(fg_color="#262633", state="disabled")
-        self.lbl_status.configure(text="● Stopped.", text_color="#00E676")
+
+    def export_mp3(self):
+        file_path = filedialog.asksaveasfilename(
+            defaultextension=".mp3",
+            filetypes=[("MP3 Audio", "*.mp3")],
+        )
+        if file_path:
+            try:
+                saved = self.tts_engine.export_audio(file_path)
+                self.lbl_status.configure(
+                    text=f"● Exported audio to {os.path.basename(saved)}", text_color="#00E676"
+                )
+            except Exception as e:
+                self.lbl_status.configure(text=f"● Export Error: {e}", text_color="#FF5252")
+
+    def _on_close(self):
+        self.stt_engine.stop_dictation()
+        self.stop_playback()
+        self.tts_engine.shutdown(clean_cache=True)
+        self.destroy()
 
 
 if __name__ == "__main__":

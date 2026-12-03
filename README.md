@@ -6,14 +6,15 @@
   <img src="https://img.shields.io/badge/TTS-Edge--TTS%20Neural%20Voices-00C853?style=flat-square" alt="Edge-TTS"/>
   <img src="https://img.shields.io/badge/PDF%20Engine-PyMuPDF-FF6F00?style=flat-square" alt="PyMuPDF"/>
   <img src="https://img.shields.io/badge/Async-Non--Blocking%20UI-8A2BE2?style=flat-square" alt="Async"/>
+  <img src="https://img.shields.io/badge/STT-Voice%20Dictation-FF4081?style=flat-square" alt="Speech-to-Text"/>
 </p>
 
 <h1 align="center">VocalFlow AI</h1>
-<p align="center"><strong>High-Performance Neural Text-to-Speech & Document Synthesis Studio</strong></p>
+<p align="center"><strong>High-Performance Neural Text-to-Speech & Voice Dictation Studio</strong></p>
 <p align="center">Desktop • Asynchronous • No Paid API Keys</p>
 
 <p align="center">
-  <em>Drop in a PDF, DOCX, PPTX, or TXT file — get studio-quality narrated audio back, without the UI ever freezing.</em>
+  <em>Speak it, and watch it turn into clean, punctuated text — or drop in a PDF, DOCX, PPTX, or TXT file and get studio-quality narrated audio back. Either way, the UI never freezes.</em>
 </p>
 
 ---
@@ -74,6 +75,19 @@ Four objectives drive the design:
   status text) rather than polling.
 - **No paid API keys** — Edge-TTS provides international neural voices
   without an API key or subscription.
+- **Live speech-to-text with auto-formatting** — raw dictation is
+  cleaned in real time: sentence capitalization, standalone "i" → "I",
+  and dynamic auto-punctuation on detected clause boundaries.
+- **Dedicated Quick Speak bar** — a top-level input strip for testing
+  short phrases without touching or clearing the main document workspace.
+- **One-click STT → TTS bridge** — send dictated text straight into the
+  synthesis engine, no manual copy-paste.
+- **Ambient noise calibration** — dynamic energy thresholding (300
+  baseline) with an extended 0.8s pre-capture calibration window, to stop
+  clipped first words and false triggers from background noise.
+- **Animated cyber-dark UI** — custom `AnimatedButton` hover-glow
+  transitions and a sine-wave-pulsing recording border (red while
+  capturing, mint on completion) for unambiguous visual feedback.
 
 ---
 
@@ -87,6 +101,7 @@ Four objectives drive the design:
 | **python-docx** | Text extraction from Word documents |
 | **python-pptx** | Text extraction from PowerPoint documents |
 | **Pygame** | Audio mixer — manages memory buffers for pause/resume/unload |
+| **SpeechRecognition** | Captures and transcribes live microphone audio for dictation |
 | **asyncio & threading** | Concurrent execution of the UI loop and network-bound TTS calls |
 
 ---
@@ -113,13 +128,28 @@ state machine tracks exact playback status (Playing / Paused / Stopped),
 and the UI reacts in real time — button colors, the pulse animation
 container, and status text all update from that state.
 
+### 4. Dictation & Widget Layer — `ui_components.py`
+An `STTEngine` module handles live microphone capture (with ambient
+noise calibration) and runs recognized text through a rule-based
+cleanup pass — capitalization, pronoun fixes, auto-punctuation — before
+it reaches the screen or gets bridged into `tts_engine.py`. The same
+file hosts the custom `AnimatedButton` and sine-wave-driven
+`AnimatedPulseFrame` widgets that drive the app's hover-glow and
+recording-feedback animations.
+
 ```
 ┌─────────────────┐     ┌──────────────────┐     ┌─────────────────┐
 │  parsers.py      │ ──▶ │  tts_engine.py    │ ──▶ │  app.py         │
 │  (Ingestion)     │     │  (Synthesis)      │     │  (Playback/UI)  │
 │  PDF/DOCX/PPTX/  │     │  Chunking +       │     │  pygame.mixer + │
 │  TXT → clean text│     │  Edge-TTS → .mp3  │     │  state machine  │
-└─────────────────┘     └──────────────────┘     └─────────────────┘
+└─────────────────┘     └──────────────────┘     └────────┬────────┘
+                                  ▲                        │
+                         STT → TTS bridge          ┌───────┴────────┐
+                                  └────────────────│ ui_components.py│
+                                                    │ STTEngine +     │
+                                                    │ animated widgets│
+                                                    └─────────────────┘
 ```
 
 ---
@@ -130,6 +160,7 @@ container, and status text all update from that state.
 VocalFlowAI/
 ├── parsers.py       # Ingestion & parsing layer — PDF/DOCX/PPTX/TXT → clean text
 ├── tts_engine.py     # Synthesis pipeline — chunking + Edge-TTS → timestamped .mp3
+├── ui_components.py  # STTEngine (dictation + auto-formatting) + AnimatedButton/AnimatedPulseFrame widgets
 ├── app.py            # Audio controller & UI — CustomTkinter interface, playback state machine
 ├── requirements.txt  # customtkinter, edge-tts, pymupdf, python-docx, python-pptx, pygame
 └── README.md         # This file
@@ -146,7 +177,7 @@ VocalFlowAI/
 ### 2. Install dependencies
 
 ```bash
-pip install customtkinter edge-tts pymupdf python-docx python-pptx pygame
+pip install customtkinter edge-tts pymupdf python-docx python-pptx pygame speechrecognition pyaudio
 ```
 
 ### 3. Run the app
