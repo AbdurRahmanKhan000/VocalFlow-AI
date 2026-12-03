@@ -21,6 +21,13 @@ class VocalFlowApp(ctk.CTk):
         self.geometry("1040x920")
         self.configure(fg_color="#0B0B0E")
 
+        icon_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "vocalflow_logo.ico")
+        if os.path.isfile(icon_path):
+            try:
+                self.iconbitmap(icon_path)
+            except Exception:
+                pass
+
         self.tts_engine = TTSEngine()
         self.stt_engine = STTEngine()
 
