@@ -137,6 +137,18 @@ class VocalFlowApp(ctk.CTk):
         )
         self.btn_export.pack(side="left", padx=4, pady=8)
 
+        self.btn_transcribe_file = ctk.CTkButton(
+            self.action_bar,
+            text="📁 Audio File",
+            fg_color="#262633",
+            hover_color="#3B3B52",
+            height=36,
+            width=105,
+            font=ctk.CTkFont(size=12, weight="bold"),
+            command=self.action_transcribe_audio_file,
+        )
+        self.btn_transcribe_file.pack(side="left", padx=4, pady=8)
+
         self.btn_clear_stt = ctk.CTkButton(
             self.action_bar,
             text="🗑️ Clear",
@@ -202,6 +214,17 @@ class VocalFlowApp(ctk.CTk):
         )
         self.combo_stt_mic.set("Default Microphone")
         self.combo_stt_mic.pack(side="left", padx=(0, 12), pady=6)
+
+        self.chk_clean_fillers = ctk.CTkCheckBox(
+            self.stt_settings_bar,
+            text="Clean Fillers (um/uh)",
+            font=ctk.CTkFont(size=12),
+            fg_color="#00E676",
+            hover_color="#00C853",
+            text_color="#E0E0E5",
+        )
+        self.chk_clean_fillers.select()
+        self.chk_clean_fillers.pack(side="right", padx=12, pady=6)
 
         # MAIN STT DISPLAY WORKSPACE
         self.pulse_container_stt = AnimatedPulseFrame(
@@ -445,6 +468,7 @@ class VocalFlowApp(ctk.CTk):
                 on_ready=lambda: self.after(0, self._on_stt_ready),
                 language=lang_code,
                 device_index=mic_idx,
+                clean_fillers=bool(self.chk_clean_fillers.get()),
             )
         else:
             self.stt_engine.stop_dictation()
@@ -458,7 +482,11 @@ class VocalFlowApp(ctk.CTk):
             )
 
     def _on_stt_success(self, text: str):
-        self.txt_stt_preview.insert(tk.END, f"{text}\n")
+        existing = self.txt_stt_preview.get("1.0", "end-1c")
+        if existing and not existing.endswith((" ", "\n")) and not text.startswith("\n"):
+            self.txt_stt_preview.insert(tk.END, f" {text}")
+        else:
+            self.txt_stt_preview.insert(tk.END, text)
         self.txt_stt_preview.see(tk.END)
         self.lbl_status.configure(text="● Transcribed phrase!", text_color="#00E676")
 
@@ -497,6 +525,44 @@ class VocalFlowApp(ctk.CTk):
                     )
                 except Exception as e:
                     self.lbl_status.configure(text=f"● Export Error: {e}", text_color="#FF5252")
+
+    def action_transcribe_audio_file(self):
+        file_path = filedialog.askopenfilename(
+            filetypes=[("Audio Files", "*.wav *.flac *.aiff *.aif"), ("All Files", "*.*")]
+        )
+        if not file_path:
+            return
+        lang_code = STTEngine.LANGUAGES.get(self.combo_stt_lang.get(), "en-US")
+        clean_fillers = bool(self.chk_clean_fillers.get())
+        self.lbl_status.configure(
+            text=f"● Transcribing {os.path.basename(file_path)}...", text_color="#FFD54F"
+        )
+        self.progress_bar.configure(mode="indeterminate", progress_color="#00E676")
+        self.progress_bar.start()
+
+        def _worker():
+            try:
+                text = self.stt_engine.transcribe_audio_file(
+                    file_path, language=lang_code, clean_fillers=clean_fillers
+                )
+                self.after(0, self._on_file_transcribe_done, text)
+            except Exception as e:
+                self.after(0, self._on_file_transcribe_err, str(e))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_file_transcribe_done(self, text: str):
+        self.progress_bar.stop()
+        self.progress_bar.configure(mode="determinate")
+        self.progress_bar.set(1.0)
+        self._on_stt_success(text)
+        self.lbl_status.configure(text="● Audio file transcribed!", text_color="#00E676")
+
+    def _on_file_transcribe_err(self, err: str):
+        self.progress_bar.stop()
+        self.progress_bar.configure(mode="determinate")
+        self.progress_bar.set(0.0)
+        self.lbl_status.configure(text=f"● STT File Error: {err[:120]}", text_color="#FF5252")
 
     def action_send_to_tts(self):
         text = self.txt_stt_preview.get("1.0", tk.END).strip()
@@ -758,6 +824,8 @@ class VocalFlowApp(ctk.CTk):
                 self.combo_stt_lang.set(cfg["stt_language"])
             if cfg.get("stt_mic") in self._mic_map:
                 self.combo_stt_mic.set(cfg["stt_mic"])
+            if cfg.get("clean_fillers") is False:
+                self.chk_clean_fillers.deselect()
             if cfg.get("active_tab") in ("🎙️ Speech-to-Text (STT)", "🔊 Text-to-Speech (TTS)"):
                 self.tabview.set(cfg["active_tab"])
         except Exception:
@@ -771,6 +839,7 @@ class VocalFlowApp(ctk.CTk):
             "volume": round(float(self.slider_volume.get()), 2),
             "stt_language": self.combo_stt_lang.get(),
             "stt_mic": self.combo_stt_mic.get(),
+            "clean_fillers": bool(self.chk_clean_fillers.get()),
             "active_tab": self.tabview.get(),
         }
         try:

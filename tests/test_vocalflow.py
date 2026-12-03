@@ -200,6 +200,23 @@ class TestSTTEngine(unittest.TestCase):
         formatted = self.stt.format_text_grammar(raw)
         self.assertEqual(formatted, "Hello world, I'm testing VocalFlow. How are you?")
 
+        # Smart question detection, intro comma, filler cleanup, and contractions
+        q_raw = "um hello can you listen to me"
+        self.assertEqual(self.stt.format_text_grammar(q_raw), "Hello, can you listen to me?")
+        self.assertEqual(
+            self.stt.format_text_grammar("i dont think we cant do it"),
+            "I don't think we can't do it.",
+        )
+
+    def test_transcribe_audio_file_validation(self):
+        with self.assertRaises(FileNotFoundError):
+            self.stt.transcribe_audio_file("nonexistent_audio.wav")
+        tmp = tempfile.NamedTemporaryFile(suffix=".mp3", delete=False)
+        tmp.close()
+        self.addCleanup(lambda: os.path.exists(tmp.name) and os.remove(tmp.name))
+        with self.assertRaises(ValueError):
+            self.stt.transcribe_audio_file(tmp.name)
+
     def test_select_best_transcript(self):
         result = {
             "alternative": [

@@ -34,7 +34,7 @@ class STTEngine:
     _INTRO_WORDS_RE = re.compile(
         r"^(Hello|Hi|Hey|Yes|No|Well|Actually|Basically|Honestly|However|"
         r"Therefore|Meanwhile|Fortunately|Unfortunately|First|Second|Finally|"
-        r"Please|Okay|Alright)\s+(?=[A-Za-z])",
+        r"Please|Okay|Alright)\s+(?!(?:world|there)\b[,.!?]?)(?=[A-Za-z])",
         re.IGNORECASE,
     )
 
